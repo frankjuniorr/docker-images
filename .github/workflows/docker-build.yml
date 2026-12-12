@@ -1,52 +1,60 @@
 name: Build and Push Docker Images
 
+# Only the images whose directory changed are built. main publishes them; pull requests only build
+# and scan. Publishing is done by the shared workflow in frankjuniorr/github-pipelines.
+
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions: {}
 
 jobs:
-
-  docker:
+  changes:
+    name: Detect changed images
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      images: ${{ steps.filter.outputs.changes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          # A change to this workflow rebuilds every image.
+          filters: |
+            ubuntu: ['ubuntu/**', '.github/workflows/docker-build.yml']
+            rockylinux: ['rockylinux/**', '.github/workflows/docker-build.yml']
+            archlinux: ['archlinux/**', '.github/workflows/docker-build.yml']
+            alpine: ['alpine/**', '.github/workflows/docker-build.yml']
+
+  image:
+    name: Image (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.images != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.images) }}
     permissions:
       contents: read
       packages: write
-
-    strategy:
-      matrix:
-        os: [ubuntu, rockylinux, archlinux, alpine]
-        variant: [vanilla]
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Detect changed OS directories
-        id: filter
-        uses: dorny/paths-filter@v3
-        with:
-          filters: |
-            ubuntu:
-              - 'ubuntu/**'
-            rockylinux:
-              - 'rockylinux/**'
-            archlinux:
-              - 'archlinux/**'
-            alpine:
-              - 'alpine/**'
-            
-      - name: Log in to GHCR
-        if: steps.filter.outputs[matrix.os] == 'true'
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-
-      - name: Build & Push
-        if: steps.filter.outputs[matrix.os] == 'true'
-        run: |
-          IMAGE_NAME=ghcr.io/${{ github.repository }}/${{ matrix.os }}-${{ matrix.variant }}
-          
-          # Construção e envio da imagem
-          docker build -t ${IMAGE_NAME}:latest ./${{ matrix.os }}/${{ matrix.variant }}
-          docker push ${IMAGE_NAME}:latest
+      id-token: write
+      attestations: write
+    uses: frankjuniorr/github-pipelines/.github/workflows/docker-publish.yml@v1
+    with:
+      image: frankjuniorr/docker-images/${{ matrix.os }}-vanilla
+      context: ${{ matrix.os }}/vanilla
+      platforms: linux/amd64 # the Arch Linux base image has no arm64 build
+      scan-fail: false # general-purpose images on rolling bases: report, do not block
+      push: ${{ github.event_name == 'push' }}
+      tags: |
+        type=raw,value=latest
+        type=sha,prefix=sha-
