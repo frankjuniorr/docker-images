@@ -13,6 +13,9 @@ This repository stores my custom Docker images based on various operating system
 
 ## CI/CD
 A GitHub Actions job is configured to build and push images to the GitHub Container Registry whenever a `Dockerfile` is modified. The job is triggered only for the image corresponding to the change, ensuring an efficient workflow.
+Publishing goes through the shared `docker-publish.yml` of
+[github-pipelines](https://github.com/frankjuniorr/github-pipelines): each image is scanned, published
+with SBOM and provenance, and signed with cosign.
 
 ## Usage
 ### Images
